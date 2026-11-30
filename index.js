@@ -70,6 +70,7 @@ export default {
       if (p === "/api/reels/music/use" && m === "POST") return await routeMusicUse(request, env);
       if (p === "/api/reels/mood-text" && m === "POST") return await routeMoodText(request, env);
       if (p === "/api/reels/mood" && m === "POST") return await routeMood(request, env, url);
+      if (p === "/api/reels/tafel-text" && m === "POST") return await routeTafelText(request, env); // Paket 70
       if (p === "/api/reels/profil" && m === "POST") return await routeProfil(request, env, url);
       if (p === "/api/reels/render" && m === "POST") return await routeRender(request, env, url);
       if (p === "/api/reels/image" && m === "POST") return await routeImage(request, env);
@@ -729,6 +730,22 @@ async function routeMoodText(request, env) {
   if (!ab.length) return json({ error: "empty_reply" }, 502);
   return json({ abschnitte: ab, caption: String(d.caption || "").slice(0, 2200), hashtags: (Array.isArray(d.hashtags) ? d.hashtags : []).map(h => "#" + String(h).replace(/^#+/, "").replace(/\s+/g, "")).slice(0, 10), suche: (Array.isArray(d.suche) ? d.suche : []).map(x => String(x).slice(0, 40)).slice(0, 3), credits: r.credits });
 }
+// Paket 70: Text für Text-Tafel-Reels, auf Wunsch gleich 6 Varianten für eine Test-Serie
+async function routeTafelText(request, env) {
+  const s = await session(request, env); if (s.err) return s.err;
+  const b = await readJson(request) || {}; const thema = String(b.thema || "").trim().slice(0, 600); if (!thema) return json({ error: "server", detail: "Bitte gib ein Thema ein." }, 400);
+  const n = Math.max(1, Math.min(6, Math.round(Number(b.anzahl) || 6))), lang = LN9[s.acc.content_lang] ? s.acc.content_lang : "de", notes = ((await readPrefs(env, s.user.id)).notes || []).join("; ");
+  let marke = ""; try { const br = await loadBrand(env, s.user.id), bz = br.business || {}, st = br.stimme || {}; marke = [bz.positionierung && "Positionierung: " + bz.positionierung, bz.zielgruppe && "Zielgruppe: " + bz.zielgruppe, bz.angebot && "Angebot: " + bz.angebot, st.ton && "Ton: " + st.ton, st.beispiele && "Beispiele ihrer Texte (nur für den Ton): " + String(st.beispiele).slice(0, 1500)].filter(Boolean).map(x => String(x).slice(0, 1800)).join("\n"); } catch (e) {}
+  const instructions = "Du schreibst Text-Tafel-Reels auf " + LN9[lang] + ". Aufbau eines Reels: B-Roll-Video ohne Sprechen, darauf fest stehend 1) eine KOPFZEILE (Großbuchstaben, max. 8 Wörter, z. B. ‚WAS COACHINNEN OHNE KUNDINNEN HEIMLICH DENKEN:‘), 2) eine LISTE mit 3 bis 5 kurzen Punkten (je max. 8 Wörter, oft wörtliche Gedanken oder Sätze der Zielgruppe in Anführungszeichen), 3) ein KERNSATZ (max. 12 Wörter, die Wende, z. B. ‚Dir fehlt kein Talent. Dir fehlt ein System.‘). Dazu eine Caption: Einstieg, der an das Reel anknüpft, eine kurze persönliche Geschichte oder Einordnung in Ich-Form ohne erfundene Fakten, eine Frage zum Mitmachen (z. B. ‚Welcher Satz ist bei dir am lautesten? Die Nummer reicht.‘), dann ein Aufruf." +
+    (n > 1 ? "\n\nSchreibe " + n + " VARIANTEN zum selben Thema für eine Test-Serie. Jede Variante hat einen anderen Einstieg (Kopfzeile) mit anderem Hook-Typ: Frage, Provokation, Zahl, Gedanken der Zielgruppe, typischer Fehler, Ergebnis/Wende. Die Varianten unterscheiden sich deutlich, damit Instagram sie nicht als gleichen Inhalt erkennt." : "") +
+    "\n\nKein Werbesprech, keine Floskeln, keine Emojis in Kopfzeile und Liste. Schreib so, wie die Person selbst spricht." + (marke ? "\n\nÜber die Person:\n" + marke : "") + (notes ? "\n\nMerksätze der Nutzerin: " + notes.slice(0, 800) : "") +
+    "\n\nAußerdem 3 kurze englische Suchbegriffe für passende B-Roll-Videos im Hochformat und 5 bis 8 Hashtags.\n\nAntworte NUR mit JSON: {\"varianten\":[{\"hook_typ\":\"\",\"kopf\":\"\",\"punkte\":[\"\"],\"kern\":\"\",\"caption\":\"\"}],\"hashtags\":[\"\"],\"suche\":[\"\"]}";
+  const r = await charged(env, s, "mood_text", { instructions, input: "Thema: " + thema + (b.aufruf ? "\nAufruf am Ende der Caption: " + String(b.aufruf).slice(0, 300) : "") }, { tier: "premium", maxTokens: 5000 }); if (r.err) return r.err;
+  let d = {}; try { d = JSON.parse(String(r.text).replace(/^```(json)?|```$/g, "").trim()); } catch (e) { const mm = /\{[\s\S]*\}/.exec(String(r.text)); try { d = mm ? JSON.parse(mm[0]) : {}; } catch (e2) {} }
+  const v = (Array.isArray(d.varianten) ? d.varianten : []).map(x => ({ hook_typ: String(x.hook_typ || "").slice(0, 40), kopf: String(x.kopf || "").trim().slice(0, 120), punkte: (Array.isArray(x.punkte) ? x.punkte : []).map(p => String(p).trim().slice(0, 90)).filter(Boolean).slice(0, 6), kern: String(x.kern || "").trim().slice(0, 160), caption: String(x.caption || "").slice(0, 2200) })).filter(x => x.kopf || x.punkte.length).slice(0, n);
+  if (!v.length) return json({ error: "empty_reply" }, 502);
+  return json({ varianten: v, hashtags: (Array.isArray(d.hashtags) ? d.hashtags : []).map(h => "#" + String(h).replace(/^#+/, "").replace(/\s+/g, "")).slice(0, 10), suche: (Array.isArray(d.suche) ? d.suche : []).map(x => String(x).slice(0, 40)).slice(0, 3), credits: r.credits });
+}
 // ---------- Eigene Clips (B-Roll) für Stimmungs-Reels ----------
 const BROLL_MAX = 40, BROLL_BYTES = 95 * 1024 * 1024;
 const brollKey = (uid, cid, ext) => keyOf(uid, "broll-" + cid + "." + ext);
@@ -768,8 +785,26 @@ async function routeBrollPoster(request, env, url) {
 // ---------- Eigene Musik (lizenzfrei, z. B. Pixabay Music) ----------
 const MUSIC_MAX = 30, MUSIC_BYTES = 20 * 1024 * 1024;
 const musicKey = (uid, mid) => keyOf(uid, "music-" + mid + ".audio");
+// Paket 70: KIRA-Musikbibliothek (von der Admin einmal befüllt, für alle Kundinnen). IDs beginnen mit „bib“.
+const BIB = "00000000-0000-4000-8000-00000000b1b1", BIB_KATS = ["ruhig", "beat", "motivierend", "lofi", "feierlich", "sonstiges"];
+async function routeMusicBib(request, env, url, m, s) {
+  if (m === "GET") { const list = await env.REELS_BUCKET.list({ prefix: keyOf(BIB, "music-"), include: ["customMetadata"], limit: 500 }); const out = [];
+    for (const o of (list.objects || [])) { const mid = /music-(bib[a-z0-9]+)\.audio$/.exec(o.key); if (!mid) continue; const md = o.customMetadata || {};
+      out.push({ id: mid[1], name: md.name || "Musik", dur: Number(md.dur) || 0, kat: md.kat || "sonstiges", gesang: md.gesang === "1", url: await mediaUrl(env, url.origin, BIB, "music-" + mid[1] + ".audio") }); }
+    out.sort((a, b) => a.kat.localeCompare(b.kat) || a.name.localeCompare(b.name)); return json({ tracks: out, admin: !!s.acc.is_admin, kats: BIB_KATS }); }
+  if (!s.acc.is_admin) return json({ error: "forbidden" }, 403);
+  if (m === "DELETE") { const mid = String(url.searchParams.get("id") || ""); if (!/^bib[a-z0-9]{3,21}$/.test(mid)) return json({ error: "server" }, 400); await env.REELS_BUCKET.delete(musicKey(BIB, mid)); return json({ ok: true }); }
+  if (m === "POST") { const type = String(request.headers.get("content-type") || "");
+    if (!/^audio\/(mpeg|mp3|mp4|x-m4a|aac|wav|x-wav|ogg)/.test(type)) return json({ error: "server", detail: "Bitte eine Musikdatei (MP3, M4A, WAV oder OGG)." }, 400);
+    const buf = await request.arrayBuffer(); if (buf.byteLength > MUSIC_BYTES) return json({ error: "server", detail: "Die Datei ist zu groß (höchstens 20 MB)." }, 400);
+    const mid = "bib" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kat = BIB_KATS.includes(url.searchParams.get("kat")) ? url.searchParams.get("kat") : "sonstiges";
+    await env.REELS_BUCKET.put(musicKey(BIB, mid), buf, { httpMetadata: { contentType: type.split(";")[0] }, customMetadata: { name: String(url.searchParams.get("name") || "Musik").slice(0, 80), dur: String(Math.max(0, Math.min(1800, Number(url.searchParams.get("dur")) || 0))), kat, gesang: url.searchParams.get("gesang") === "1" ? "1" : "0" } });
+    return json({ ok: true, id: mid }); }
+  return json({ error: "not_found" }, 404);
+}
 async function routeMusic(request, env, url, m) {
   const s = await session(request, env); if (s.err) return s.err; const uid = s.user.id;
+  if (url.searchParams.get("bib") === "1") return await routeMusicBib(request, env, url, m, s);
   if (m === "GET") { const list = await env.REELS_BUCKET.list({ prefix: keyOf(uid, "music-"), include: ["customMetadata"], limit: 100 });
     const out = []; for (const o of (list.objects || []).sort((a, b) => (b.uploaded || 0) - (a.uploaded || 0)).slice(0, MUSIC_MAX)) { const mid = /music-([a-z0-9]+)\.audio$/.exec(o.key); if (!mid) continue; const md = o.customMetadata || {};
       out.push({ id: mid[1], name: md.name || "Musik", dur: Number(md.dur) || 0, url: await mediaUrl(env, url.origin, uid, "music-" + mid[1] + ".audio") }); }
@@ -787,7 +822,7 @@ async function routeMusic(request, env, url, m) {
 // Musik einem Reel zuordnen (kopiert die Datei zum Reel) oder entfernen
 async function attachMusic(env, uid, jobId, mid) {
   if (!mid) { await env.REELS_BUCKET.delete(keyOf(jobId, "music")); return true; }
-  const obj = await env.REELS_BUCKET.get(musicKey(uid, mid)); if (!obj) return false;
+  const obj = await env.REELS_BUCKET.get(musicKey(/^bib/.test(mid) ? BIB : uid, mid)); if (!obj) return false;
   await env.REELS_BUCKET.put(keyOf(jobId, "music"), obj.body, { httpMetadata: obj.httpMetadata }); return true;
 }
 async function routeMusicUse(request, env) {
@@ -802,18 +837,21 @@ function moodSecs(t) { const w = String(t).split(/\s+/).filter(Boolean).length; 
 function moodSize(t, k) { const n = String(t).length; return Math.round((n > 150 ? 58 : n > 110 ? 64 : n > 70 ? 72 : n > 40 ? 82 : 92) * (k || 1)); }
 async function routeMood(request, env, url) {
   const s = await session(request, env); if (s.err) return s.err;
-  const b = await readJson(request) || {}; const strom = b.variante !== "satz";
+  const b = await readJson(request) || {}; const tafel = b.variante === "tafel" && b.tafel && typeof b.tafel === "object"; const strom = b.variante !== "satz" && !tafel;
+  // Paket 70: Text-Tafel. Kopfzeile, Liste und Kernsatz stehen das ganze Reel über fest im Bild (wie bei Test-Reels üblich)
+  const TF = tafel ? { kopf: String(b.tafel.kopf || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 120), punkte: (Array.isArray(b.tafel.punkte) ? b.tafel.punkte : []).map(x => String(x || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 90)).filter(Boolean).slice(0, 6), kern: String(b.tafel.kern || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 160), zeichen: ["x", "punkt", "zahl"].includes(b.tafel.zeichen) ? b.tafel.zeichen : "x" } : null;
+  if (tafel) b.abschnitte = [[TF.kopf].concat(TF.punkte, [TF.kern]).filter(Boolean).join(" ")];
   const lines = (Array.isArray(b.abschnitte) ? b.abschnitte : []).map(x => String(x || "").replace(/[\u0000-\u001f]/g, " ").trim().replace(/^(?:[*•·\-–—]|\d+[.)])\s+/, "").trim().slice(0, 240)).filter(Boolean).slice(0, strom ? 16 : 1);
   if (!lines.length) return json({ error: "server", detail: "Bitte schreib zuerst den Text." }, 400);
   const clips = (Array.isArray(b.clips) ? b.clips : []).filter(c => c && (/^[a-z0-9]{6,24}$/.test(String(c.broll || "")) || /^https:\/\/([a-z0-9-]+\.)*(pexels\.com|pixabay\.com)\//i.test(String(c.url || "")))).slice(0, 8).map(c => ({ url: String(c.url || ""), broll: c.broll ? String(c.broll) : "", dur: Math.max(1, Number(c.dur) || 10) }));
   if (!clips.length) return json({ error: "server", detail: "Bitte wähl mindestens ein Video." }, 400);
   // Zeitplan: Gedankenstrom = jeder Abschnitt seine Zeit, Bilder wechseln mit den Gedanken; Ein Satz = eine Aussage über das ganze Reel
-  const secs = strom ? lines.map(moodSecs) : [Math.max(7, Math.min(15, moodSecs(lines[0]) + 3.5))];
+  const secs = strom ? lines.map(moodSecs) : tafel ? [Math.max(Number(b.dauer) > 0 ? Math.min(30, Number(b.dauer)) : 0, Math.max(8, Math.min(20, String(lines[0]).split(/\s+/).length / 3 + 3)))] : [Math.max(7, Math.min(15, moodSecs(lines[0]) + 3.5))];
   const per = clips.map(() => []); if (strom) lines.forEach((_, i) => per[Math.min(clips.length - 1, Math.floor(i * clips.length / lines.length))].push(i)); else per[0].push(0);
   let trims = clips.map((c, k) => { const want = strom ? per[k].reduce((a, i) => a + secs[i], 0) : secs[0] / clips.length; return Math.max(2.5, Math.min(c.dur - 0.1, want || 4)); });
   if (strom && clips.length > lines.length) trims = trims.slice(0, lines.length);
   const used = clips.slice(0, trims.length);
-  const cost = await db(env, "action_costs?action=eq.mood_reel&select=credits"); const need = cost && cost[0] ? Number(cost[0].credits) : 20;
+  const ACT = tafel ? "tafel_reel" : "mood_reel"; const cost = await db(env, "action_costs?action=eq." + ACT + "&select=credits"); const need = cost && cost[0] ? Number(cost[0].credits) : (tafel ? 8 : 20);
   if (creditStatus(s.acc).total < need) return json({ error: "credits", need, have: creditStatus(s.acc).total }, 402);
   // Texte zeitlich verteilen
   const SC = Math.max(0.7, Math.min(1.6, Number(b.scale) || 1));
@@ -821,19 +859,21 @@ async function routeMood(request, env, url) {
   if (strom) { let k0 = 0, acc = 0; lines.forEach((l, i) => { const k = per.findIndex(a => a.includes(i)); if (k !== k0) { t = trims.slice(0, k).reduce((a, x) => a + x, 0); k0 = k; }
       const share = per[k].length ? trims[k] * (secs[i] / per[k].reduce((a, j) => a + secs[j], 0)) : secs[i];
       texts.push({ id: "m" + i + Date.now().toString(36), art: "poesie", text: l, von: 0, at: i === 0 ? 0 : Math.round((t + 0.2) * 100) / 100, dur: Math.round(Math.max(1.5, share - (i === 0 ? 0.3 : 0.5)) * 100) / 100, anim: "einblenden", y: 40, font: CAP_FONTS.includes(b.font) ? b.font : undefined, size: moodSize(l, SC) }); t += share; }); }
+  else if (tafel) { const total = trims.reduce((a, x) => a + x, 0), hx = c => /^#[0-9a-f]{6}$/i.test(String(c || "")) ? String(c) : undefined, fb = b.tafel.farben || {};
+    texts.push({ id: "tf" + Date.now().toString(36), art: "tafel", text: TF.kopf, items: TF.punkte, kern: TF.kern, zeichen: TF.zeichen, von: 0, at: 0, dur: Math.round(Math.max(3, total - 0.1) * 100) / 100, anim: "einblenden", y: Math.max(8, Math.min(40, Number(b.tafel.y) || 14)), c1: hx(fb.kopf), c2: hx(fb.kern), c3: hx(fb.text) }); }
   else { const total = trims.reduce((a, x) => a + x, 0); texts.push({ id: "m0" + Date.now().toString(36), art: "poesie", text: lines[0], von: 0, at: 0, dur: Math.round(Math.max(3, total - 0.3) * 100) / 100, anim: "einblenden", y: 40, font: CAP_FONTS.includes(b.font) ? b.font : undefined, size: moodSize(lines[0], SC) }); }
   const HANDLE = String(b.handle || "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, 40), TOTAL = trims.reduce((a, x) => a + x, 0);
   if (HANDLE) texts.push({ id: "hd" + Date.now().toString(36), art: "poesie", text: HANDLE, von: 0, at: 0, dur: Math.round(Math.max(2, TOTAL - 0.4) * 100) / 100, anim: "einblenden", y: 79, font: "Montserrat", size: 44 });
   const prefs = await readPrefs(env, s.user.id);
-  const style = sanitizeStyle(Object.assign({}, prefs.style || {}, { captions: false, hook: false, mood: true, ...(b.logo && /^https:\/\//.test(String(b.logo)) ? { logo: String(b.logo).slice(0, 500), logo_on: true, logo_pos: "unten" } : { logo_on: false }), abdunkeln: Math.max(0, Math.min(4, Math.round(Number(b.dunkel)) || 0)), ...(b.stimmung === "moody" ? { saettigung: -2, kontrast: 1, vignette: true, filter: "kuehl" } : b.stimmung === "warm" ? { filter: "warm", vignette: true } : b.stimmung === "sw" ? { filter: "sw", vignette: true } : {}), texts, caption: String(b.caption || "").slice(0, 2200), hashtags: Array.isArray(b.hashtags) ? b.hashtags : [] }));
-  const rows = await db(env, "reel_jobs", { method: "POST", prefer: "return=representation", body: { user_id: s.user.id, title: ("🌿 " + lines[0]).slice(0, 120), status: "analyzing", kind: "reel", input_bytes: 0, style } });
+  const style = sanitizeStyle(Object.assign({}, prefs.style || {}, { captions: false, hook: false, mood: true, tafel: tafel || undefined, ...(b.logo && /^https:\/\//.test(String(b.logo)) ? { logo: String(b.logo).slice(0, 500), logo_on: true, logo_pos: "unten" } : { logo_on: false }), abdunkeln: Math.max(0, Math.min(4, Math.round(Number(b.dunkel)) || 0)), ...(b.stimmung === "moody" ? { saettigung: -2, kontrast: 1, vignette: true, filter: "kuehl" } : b.stimmung === "warm" ? { filter: "warm", vignette: true } : b.stimmung === "sw" ? { filter: "sw", vignette: true } : {}), texts, caption: String(b.caption || "").slice(0, 2200), hashtags: Array.isArray(b.hashtags) ? b.hashtags : [] }));
+  const rows = await db(env, "reel_jobs", { method: "POST", prefer: "return=representation", body: { user_id: s.user.id, title: ((tafel ? "📋 " + (TF.kopf || TF.kern) : "🌿 " + lines[0]) + (b.serie ? " · Test " + String(b.serie).slice(0, 6) : "")).slice(0, 120), status: "analyzing", kind: "reel", input_bytes: 0, style } });
   const job = rows && rows[0]; if (!job) return json({ error: "server" }, 500);
   let bytes = 0;
   try { for (let k = 0; k < used.length; k++) { const dest = keyOf(job.id, k ? "input" + (k + 1) : "input");
       if (used[k].broll) { const obj = await env.REELS_BUCKET.get(brollKey(s.user.id, used[k].broll, "mp4")); if (!obj) throw new Error("broll fehlt"); bytes += obj.size; await env.REELS_BUCKET.put(dest, obj.body, { httpMetadata: { contentType: (obj.httpMetadata && obj.httpMetadata.contentType) || "video/mp4" } }); continue; }
       const r = await fetch(used[k].url); if (!r.ok) throw new Error("clip " + r.status); const buf = await r.arrayBuffer(); bytes += buf.byteLength; await env.REELS_BUCKET.put(dest, buf, { httpMetadata: { contentType: "video/mp4" } }); } }
   catch (e) { await patchJob(env, job.id, { status: "error", error: "Ein Video konnte nicht geladen werden. Bitte wähl ein anderes." }); return json({ error: "server", detail: "Ein Video konnte nicht geladen werden. Bitte wähl ein anderes." }, 502); }
-  const spent = await db(env, "rpc/spend_credits", { method: "POST", body: { p_user: s.payer || s.user.id, p_amount: need, p_action: "mood_reel" } });
+  const spent = await db(env, "rpc/spend_credits", { method: "POST", body: { p_user: s.payer || s.user.id, p_amount: need, p_action: ACT } });
   const row = Array.isArray(spent) ? spent[0] : spent; if (!row || row.ok === false) { await patchJob(env, job.id, { status: "error", error: "Nicht genug Credits." }); return json({ error: "credits", need, have: creditStatus(s.acc).total }, 402); }
   await patchJob(env, job.id, { input_bytes: bytes });
   if (b.music && /^[a-z0-9]{6,24}$/.test(String(b.music))) { if (await attachMusic(env, s.user.id, job.id, String(b.music))) await patchJob(env, job.id, { style: sanitizeStyle(Object.assign({}, style, { music: { on: true, id: String(b.music), name: String(b.music_name || "").slice(0, 80), vol: ["leise", "mittel", "kraeftig"].includes(b.music_vol) ? b.music_vol : "mittel" } })) }); }
@@ -954,7 +994,7 @@ async function preselectGifs(env, effects) {
 }
 
 // Text-Einblendungen (2.14)
-const TEXT_ARTS = ["punkt", "kapitel", "liste", "zahl", "zitat", "banner", "notiz", "poesie", "zettel", "chat", "sticker", "gedanke", "nachricht", "titel", "stapel", "kommentar", "riesig"], TEXT_ANIMS = ["einblenden", "hoch", "pop", "schreiben", "marker"];
+const TEXT_ARTS = ["punkt", "kapitel", "liste", "zahl", "zitat", "banner", "notiz", "poesie", "zettel", "chat", "sticker", "gedanke", "nachricht", "titel", "stapel", "kommentar", "riesig", "tafel"], TEXT_ANIMS = ["einblenden", "hoch", "pop", "schreiben", "marker"];
 const imgKey = k => typeof k === "string" && /^jobs\/[0-9a-f-]{36}\/img-[a-z0-9]{8}\.(jpg|jpeg|png|webp)$/i.test(k);
 // Ende des Reels (2.16)
 // Verknüpfung mit einem Thema aus „Meine Woche“ (KIRA-Agent)
@@ -976,7 +1016,7 @@ function sanitizeTexts(list) {
     if (!t || !TEXT_ARTS.includes(t.art)) return null;
     const von = Math.round(Number(t.von)); if (!isFinite(von) || von < 0) return null;
     const bis = t.bis == null || t.bis === "" || !isFinite(Number(t.bis)) ? null : Math.max(von, Math.round(Number(t.bis)));
-    const poe = t.art === "poesie";
+    const poe = t.art === "poesie" || t.art === "tafel";
     const o = { id: str(t.id, 24), art: t.art, text: str(t.text, poe ? 260 : 160), at: t.at != null && isFinite(Number(t.at)) ? Math.max(0, Number(t.at)) : undefined, dur: t.dur != null && isFinite(Number(t.dur)) ? Math.max(0.5, Math.min(poe ? 180 : 10, Number(t.dur))) : undefined, text2: str(t.text2, 40), von, bis, anim: TEXT_ANIMS.includes(t.anim) ? t.anim : "einblenden", y: t.y == null || t.y === "" || !isFinite(Number(t.y)) ? null : Math.max(4, Math.min(90, Math.round(Number(t.y)))), off: !!t.off };
     if (["story", "schlicht", "hand"].includes(t.v)) o.v = t.v; if (t.title) o.title = str(t.title, 60); if (t.font === "Poppins Black") o.font = "Poppins Black"; if (t.pfeil) o.pfeil = true;
     if (t.x != null && t.x !== "" && isFinite(Number(t.x))) o.x = Math.max(2, Math.min(98, Math.round(Number(t.x))));
@@ -985,6 +1025,8 @@ function sanitizeTexts(list) {
     if (poe && CAP_FONTS.includes(t.font)) o.font = t.font;
     if (poe && isFinite(Number(t.size)) && Number(t.size) > 0) o.size = Math.max(36, Math.min(150, Math.round(Number(t.size))));
     if (t.art === "liste") o.items = (Array.isArray(t.items) ? t.items : String(t.text || "").split(/\n|;/)).map(x => str(x, 60)).filter(Boolean).slice(0, 6);
+    if (t.art === "tafel") { o.text = str(t.text, 120); o.items = (Array.isArray(t.items) ? t.items : []).map(x => str(x, 90)).filter(Boolean).slice(0, 6); o.kern = str(t.kern, 160); o.zeichen = ["x", "punkt", "zahl"].includes(t.zeichen) ? t.zeichen : "x";
+      ["c1", "c2", "c3"].forEach(k => { if (/^#[0-9a-f]{6}$/i.test(String(t[k] || ""))) o[k] = String(t[k]); }); return (o.text || o.items.length || o.kern) ? o : null; }
     return (o.text || (o.items && o.items.length)) ? o : null;
   }).filter(Boolean);
 }
@@ -998,7 +1040,7 @@ function sanitizeStyle(st) {
     cap_box_bg: hex(st.cap_box_bg) || null, cap_n: st.cap_n == null ? null : (Math.round(num(st.cap_n, 1, 5)) || null), cap_case: ["upper", "normal"].includes(st.cap_case) ? st.cap_case : null,
     size: ["klein", "mittel", "gross"].includes(st.size) ? st.size : "mittel", hook: st.hook !== false, captions: st.captions !== false,
     caption_style: CAPTION_STYLES.includes(st.caption_style) ? st.caption_style : "klar", look: LOOKS.includes(st.look) ? st.look : null, effects: sanitizeEffects(st.effects),
-    brand_font: BRAND_FONTS.includes(st.brand_font) ? st.brand_font : null, logo_on: !!st.logo_on, mood: st.mood ? true : undefined, frame: sanitizeFrame(st.frame), music: st.music && typeof st.music === "object" && st.music.on && /^[a-z0-9]{6,24}$/.test(String(st.music.id || "")) ? { on: true, id: String(st.music.id), name: String(st.music.name || "").slice(0, 80), vol: ["leise", "mittel", "kraeftig"].includes(st.music.vol) ? st.music.vol : "mittel" } : undefined, logo_pos: st.logo_pos === "unten" ? "unten" : undefined, hook_box: ["klar", "fein", "zeilen", "neon", "accent", "black", "white", "none", "custom"].includes(st.hook_box) ? st.hook_box : "accent", hook_bg: /^#[0-9a-fA-F]{6}$/.test(st.hook_bg || "") ? st.hook_bg : null, hook_pos: ["auto", "oben", "mitte", "unten", "frei"].includes(st.hook_pos) ? st.hook_pos : "auto", hook_y: num(st.hook_y, 2, 88), hook_size: ["klein", "normal", "gross"].includes(st.hook_size) ? st.hook_size : "normal", hook_wide: !!st.hook_wide, hook_dur: num(st.hook_dur, 1, 3600), tempo: num(st.tempo, 1, 1.25), pausen: ["knapp", "sehr"].includes(st.pausen) ? st.pausen : null, hook_scale: num(st.hook_scale, 0.5, 2.6), hook_anim: st.hook_anim === "schreiben" ? "schreiben" : null, hook_sub: st.hook_sub ? String(st.hook_sub).slice(0, 90) : null, hook_sub_y: num(st.hook_sub_y, 3, 90), cap_x: num(st.cap_x, 3, 97), ende_stil: ["hand", "gross2"].includes(st.ende_stil) ? st.ende_stil : null, ende_color: /^#[0-9a-f]{6}$/i.test(String(st.ende_color || "")) ? st.ende_color : null, hook_zwei: st.hook_zwei ? true : undefined, hook_upper: st.hook_upper ? true : undefined, hook_color: /^#[0-9a-f]{6}$/i.test(String(st.hook_color || "")) ? st.hook_color : null, hook_sub_font: st.hook_sub_font === "Poppins BoldItalic" ? "Poppins BoldItalic" : null, hook_sub_color: /^#[0-9a-f]{6}$/i.test(String(st.hook_sub_color || "")) ? st.hook_sub_color : null, hook2_color: /^#[0-9a-f]{6}$/i.test(String(st.hook2_color || "")) ? st.hook2_color : null, kw_color: /^#[0-9a-f]{6}$/i.test(String(st.kw_color || "")) ? st.kw_color : null, zoom_welle: st.zoom_welle ? true : undefined, kw_top: st.kw_top ? true : undefined, ton_vol: num(st.ton_vol, 0, 2), kontrast: num(st.kontrast, -2, 2), abdunkeln: num(st.abdunkeln, 0, 4), waerme: num(st.waerme, -2, 2), saettigung: num(st.saettigung, -2, 2), schaerfe: num(st.schaerfe, 0, 3),
+    brand_font: BRAND_FONTS.includes(st.brand_font) ? st.brand_font : null, logo_on: !!st.logo_on, mood: st.mood ? true : undefined, tafel: st.tafel ? true : undefined, frame: sanitizeFrame(st.frame), music: st.music && typeof st.music === "object" && st.music.on && /^[a-z0-9]{6,24}$/.test(String(st.music.id || "")) ? { on: true, id: String(st.music.id), name: String(st.music.name || "").slice(0, 80), vol: ["leise", "mittel", "kraeftig"].includes(st.music.vol) ? st.music.vol : "mittel" } : undefined, logo_pos: st.logo_pos === "unten" ? "unten" : undefined, hook_box: ["klar", "fein", "zeilen", "neon", "accent", "black", "white", "none", "custom"].includes(st.hook_box) ? st.hook_box : "accent", hook_bg: /^#[0-9a-fA-F]{6}$/.test(st.hook_bg || "") ? st.hook_bg : null, hook_pos: ["auto", "oben", "mitte", "unten", "frei"].includes(st.hook_pos) ? st.hook_pos : "auto", hook_y: num(st.hook_y, 2, 88), hook_size: ["klein", "normal", "gross"].includes(st.hook_size) ? st.hook_size : "normal", hook_wide: !!st.hook_wide, hook_dur: num(st.hook_dur, 1, 3600), tempo: num(st.tempo, 1, 1.25), pausen: ["knapp", "sehr"].includes(st.pausen) ? st.pausen : null, hook_scale: num(st.hook_scale, 0.5, 2.6), hook_anim: st.hook_anim === "schreiben" ? "schreiben" : null, hook_sub: st.hook_sub ? String(st.hook_sub).slice(0, 90) : null, hook_sub_y: num(st.hook_sub_y, 3, 90), cap_x: num(st.cap_x, 3, 97), ende_stil: ["hand", "gross2"].includes(st.ende_stil) ? st.ende_stil : null, ende_color: /^#[0-9a-f]{6}$/i.test(String(st.ende_color || "")) ? st.ende_color : null, hook_zwei: st.hook_zwei ? true : undefined, hook_upper: st.hook_upper ? true : undefined, hook_color: /^#[0-9a-f]{6}$/i.test(String(st.hook_color || "")) ? st.hook_color : null, hook_sub_font: st.hook_sub_font === "Poppins BoldItalic" ? "Poppins BoldItalic" : null, hook_sub_color: /^#[0-9a-f]{6}$/i.test(String(st.hook_sub_color || "")) ? st.hook_sub_color : null, hook2_color: /^#[0-9a-f]{6}$/i.test(String(st.hook2_color || "")) ? st.hook2_color : null, kw_color: /^#[0-9a-f]{6}$/i.test(String(st.kw_color || "")) ? st.kw_color : null, zoom_welle: st.zoom_welle ? true : undefined, kw_top: st.kw_top ? true : undefined, ton_vol: num(st.ton_vol, 0, 2), kontrast: num(st.kontrast, -2, 2), abdunkeln: num(st.abdunkeln, 0, 4), waerme: num(st.waerme, -2, 2), saettigung: num(st.saettigung, -2, 2), schaerfe: num(st.schaerfe, 0, 3),
     filter: ["warm", "kuehl", "hell", "kontrast", "sw", "vintage"].includes(st.filter) ? st.filter : null, vignette: !!st.vignette, koernung: !!st.koernung, dauerzoom: !!st.dauerzoom, ende: sanitizeEnde(st.ende), agent: sanitizeAgent(st.agent), cover: st.cover && typeof st.cover.key === "string" && /^jobs\/[0-9a-f-]{36}\/img-[a-z0-9]{8}\.(jpg|jpeg|png|webp)$/i.test(st.cover.key) ? { key: st.cover.key, layout: ["oben", "mitte", "unten"].includes(st.cover.layout) ? st.cover.layout : "oben", t: Number(st.cover.t) || 0, title: String(st.cover.title || "").slice(0, 80) } : null, stil_paket: ["walk", "news", "tipps", "story"].includes(st.stil_paket) ? st.stil_paket : null, stimme: ["sanft", "stark"].includes(st.stimme) ? st.stimme : null, cap_round: st.cap_round === false ? false : null, caption: typeof st.caption === "string" ? st.caption.slice(0, 2200) : null, hashtags: Array.isArray(st.hashtags) ? st.hashtags.map(h => String(h).slice(0, 40)).slice(0, 15) : null,
     split: st.split && imgKey(st.split.key) ? { key: st.split.key, dauer: Math.max(1.5, Math.min(5, Number(st.split.dauer) || 3)) } : null,
     titelkarte: st.titelkarte && typeof st.titelkarte === "object" && (String(st.titelkarte.titel || "").trim() || (Array.isArray(st.titelkarte.keys) && st.titelkarte.keys.some(imgKey))) ? { titel: String(st.titelkarte.titel || "").trim().slice(0, 60), keys: (Array.isArray(st.titelkarte.keys) ? st.titelkarte.keys : []).filter(imgKey).slice(0, 3), dauer: Math.max(1, Math.min(4, Number(st.titelkarte.dauer) || 2)) } : null, texts: sanitizeTexts(st.texts), hook_font: BRAND_FONTS.includes(st.hook_font) ? st.hook_font : null,
@@ -1290,9 +1332,9 @@ async function routeInternal(request, env, url) {
       if (b.phase === "render" && Number(j.cutout_credits) > 0) await db(env, "rpc/refund_credits", { method: "POST", body: { p_user: j.user_id, p_amount: Number(j.cutout_credits), p_action: "reel_cutout" } });
       await patchJob(env, id, { status: b.phase === "analyze" ? "error" : (j.words && j.words.length || (j.style && j.style.mood) ? "ready" : "error"), error: (String(b.error || "").trim() || "Die Werkstatt hat ohne Meldung abgebrochen (" + (b.phase || "render") + ")").slice(0, 300) });
       if (b.phase === "analyze" && !(j.clips && j.clips.source_id && !j.clips.charged)) {
-        const act = j.style && j.style.mood ? "mood_reel" : "reel_edit"; // Text-Reels kosten 5, normale Reels 30
+        const act = j.style && j.style.tafel ? "tafel_reel" : j.style && j.style.mood ? "mood_reel" : "reel_edit"; // Text-Reels kosten 5, normale Reels 30
         const cost = await db(env, "action_costs?action=eq." + act + "&select=credits");
-        await db(env, "rpc/refund_credits", { method: "POST", body: { p_user: j.user_id, p_amount: cost && cost[0] ? Number(cost[0].credits) : (act === "mood_reel" ? 20 : 30), p_action: act } });
+        await db(env, "rpc/refund_credits", { method: "POST", body: { p_user: j.user_id, p_amount: cost && cost[0] ? Number(cost[0].credits) : (act === "tafel_reel" ? 8 : act === "mood_reel" ? 20 : 30), p_action: act } });
       }
       return new Response("ok");
     }

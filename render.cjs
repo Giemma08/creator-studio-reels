@@ -328,6 +328,7 @@ const TEXT_ARTS = {
   nachricht: { y: 70, font: "Inter", size: 40, an: 8 },
   sticker: { y: 10, font: "Inter", size: 100, an: 7 },
   poesie: { y: 42, font: "DM Serif Display", size: 92, an: 8 },
+  tafel: { y: 14, font: "Poppins Bold", size: 50, an: 8 },
 };
 const TEXT_ANIMS = ["einblenden", "hoch", "pop", "schreiben", "marker"];
 const SHAPES = { stern: "m 60 0 l 68 31 l 90 8 l 81 39 l 112 30 l 89 52 l 120 60 l 89 68 l 112 90 l 81 81 l 90 112 l 68 89 l 60 120 l 52 89 l 30 112 l 39 81 l 8 90 l 31 68 l 0 60 l 31 52 l 8 30 l 39 39 l 30 8 l 52 31", funkeln: "m 60 0 l 70 48 l 120 60 l 70 72 l 60 120 l 50 72 l 0 60 l 50 48", herz: "m 60 37 l 60 35 l 62 30 l 65 24 l 72 18 l 80 13 l 90 12 l 101 15 l 110 21 l 115 30 l 118 41 l 115 51 l 110 62 l 101 72 l 90 81 l 80 90 l 72 98 l 65 105 l 62 111 l 60 115 l 60 116 l 60 115 l 58 111 l 55 105 l 48 98 l 40 90 l 30 81 l 19 72 l 10 62 l 5 51 l 2 41 l 5 30 l 10 21 l 19 15 l 30 12 l 40 13 l 48 18 l 55 24 l 58 30 l 60 35", blitz: "m 70 0 l 20 70 l 55 70 l 40 120 l 100 45 l 62 45 l 82 0", pfeil: "m 0 18 l 46 18 l 46 4 l 70 24 l 46 44 l 46 30 l 0 30", haken: "m 0 24 l 10 14 l 22 26 l 48 0 l 58 10 l 22 46", pfeilunten: "m 30 0 l 42 0 l 42 52 l 60 34 l 68 42 l 36 74 l 4 42 l 12 34 l 30 52" };
@@ -380,7 +381,7 @@ function endeTexts(style, total) {
 }
 // Platzregel (2.73): Oben, Mitte und unten steht nie mehr als eine Einblendung gleichzeitig.
 // Die Überschrift und das Ende des Reels haben Vorrang, später beginnende Texte rücken nach hinten oder fallen weg.
-function zoneOf(t, A) { if (t.art === "sticker" || t.art === "poesie" || t.art === "karte_titel") return null; if (/^ende_/.test(t.art)) return null; if (t.art === "liste") return "oben";
+function zoneOf(t, A) { if (t.art === "sticker" || t.art === "poesie" || t.art === "tafel" || t.art === "karte_titel") return null; if (/^ende_/.test(t.art)) return null; if (t.art === "liste") return "oben";
   const y = isFinite(Number(t.y)) && t.y != null ? Number(t.y) : A.y; return y < 35 ? "oben" : y < 62 ? "mitte" : "unten"; }
 function resolveWindows(items, style, total, hookWin) {
   const taken = { oben: [], mitte: [], unten: [] }, out = new Map();
@@ -409,7 +410,7 @@ function textEvents(words, map, style) {
     const A = TEXT_ARTS[t.art], win = WIN.get(t); if (!win || win.end - win.start < 0.2) return;
     const kind = TEXT_ANIMS.includes(t.anim) ? t.anim : "einblenden";
     const y = Math.round((isFinite(Number(t.y)) ? Number(t.y) : A.y) / 100 * H);
-    let text = t.art === "poesie" ? String(t.text || "").replace(/[{}\\]/g, "").trim() : assText(t.text || ""); if (!text && t.art !== "liste") return;
+    let text = t.art === "poesie" ? String(t.text || "").replace(/[{}\\]/g, "").trim() : assText(t.text || ""); if (!text && t.art !== "liste" && t.art !== "tafel") return;
     if (t.art === "banner") text = text.toLocaleUpperCase("de-DE");
     if (t.art === "zitat") { const q = quoteMarks(lang); text = q[0] + text + q[1]; }
     const put = (sty, mL, mR, x, tagsBase, txt) => {
@@ -475,6 +476,16 @@ function textEvents(words, map, style) {
       put("TxtB", 120, 120, 540, "\\fn" + A.font + "\\fs" + A.size + "\\b0\\c&H001A1A1A&\\4c&H00FFFFFF&\\4a&H00&\\bord18\\shad0", text);
     } else if (t.art === "ende_gross") {
       put("TxtB", 90, 90, 540, "\\fn" + A.font + "\\fs" + A.size + "\\b0\\c&H00FFFFFF&\\4c" + acc + "\\4a&H00&\\bord26\\shad0", text);
+    } else if (t.art === "tafel") {
+      // Paket 70: Text-Tafel. Kopfzeile auf hellem Band, Liste als weiße Pillen, Kernsatz im Farbkasten. Alles steht das ganze Reel über.
+      const cK = hexAss(t.c1 || "#F3ECE8"), cT = hexAss(t.c3 || "#3A2433"), cB = hexAss(t.c2 || style.accent || "#4A2340"), cBT = lumAss(cB) > 0.6 ? cT : "&H00FFFFFF&";
+      const fd = win.start < 0.05 ? "\\fad(0,250)" : "\\fad(250,250)";
+      const zeilen = (txt, font, fs, frei) => { const w = textWidth(font, fs, txt) || String(txt).length * fs * 0.52; return Math.max(1, Math.ceil(w / frei)); };
+      const FK = 62, FI = 52, FC = 64; let yy = y;
+      if (String(t.text || "").trim()) { const tx = String(t.text).toLocaleUpperCase("de-DE"); dlg(win.start, win.end, "TxtB", 70, 70, "\\an8\\pos(540," + yy + ")" + fd + "\\fnPoppins Bold\\fs" + FK + "\\b0\\c" + cT + "\\4c" + cK + "\\4a&H00&\\bord26\\shad0", assText(tx)); yy += zeilen(tx, "Poppins Bold", FK, 1080 - 140 - 52) * Math.round(FK * 1.22) + 52 + 34; }
+      (Array.isArray(t.items) ? t.items : []).filter(Boolean).slice(0, 6).forEach((it, i) => { const pre = t.zeichen === "punkt" ? "•  " : t.zeichen === "zahl" ? (i + 1) + ".  " : "×  ";
+        dlg(win.start, win.end, "TxtB", 70, 70, "\\an8\\pos(540," + yy + ")" + fd + "\\fnInter\\fs" + FI + "\\b0\\c" + cT + "\\4c&H00FFFFFF&\\4a&H00&\\bord18\\shad0", assText(pre + it)); yy += zeilen(pre + it, "Inter", FI, 1080 - 140 - 36) * Math.round(FI * 1.22) + 36 + 18; });
+      if (String(t.kern || "").trim()) { const ky = Math.max(yy + 60, Math.round(H * 0.64)); dlg(win.start, win.end, "TxtB", 90, 90, "\\an8\\pos(540," + ky + ")" + fd + "\\fnPoppins Bold\\fs" + FC + "\\b0\\c" + cBT + "\\4c" + cB + "\\4a&H00&\\bord32\\shad0", assText(t.kern)); }
     } else if (t.art === "poesie") {
       const pf = t.font || A.font, ps = Number(t.size) || A.size;
       put("TxtO", 90, 90, 540, "\\fn" + pf + "\\fs" + ps + "\\b0\\c&H00FFFFFF&\\bord0\\shad3\\4c&H000000&\\4a&H60&", String(text).replace(/\*([^*]+)\*/g, "{\\c" + acc + "\\i1\\fs" + Math.round(ps * 1.25) + "}$1{\\c&H00FFFFFF&\\i0\\fs" + ps + "}"));
