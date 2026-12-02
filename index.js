@@ -57,6 +57,7 @@ export default {
       if (p === "/api/reels/part" && m === "PUT") return await routePart(request, env, url);
       if (p === "/api/reels/complete" && m === "POST") return await routeComplete(request, env, url);
       if (p === "/api/reels/save" && m === "POST") return await routeSave(request, env);
+      if (p === "/api/reels/varianten" && m === "POST") return await routeVarianten(request, env); // 2.84: Test-Reels mit anderen Hooks
       if (p === "/api/reels/gifs" && m === "GET") return await routeGifs(request, env, url);
       if (p === "/api/reels/notes" && m === "POST") return await routeNotes(request, env, url);
       if (p === "/api/reels/cmd" && m === "POST") return await routeCmd(request, env);
@@ -1080,6 +1081,37 @@ async function routeSave(request, env) {
   if (typeof b.title === "string" && b.title.trim()) patch.title = b.title.trim().slice(0, 120);
   await patchJob(env, j.id, patch);
   return json({ ok: true });
+}
+
+// ---------------- 2.84: Test-Reels mit anderen Hooks ----------------
+// Gleiches Video, gleiche Bearbeitung, nur eine andere Überschrift. Jede Variante ist ein eigenes Reel und nutzt das Original-Video mit (kein zweites Hochladen).
+async function routeVarianten(request, env) {
+  const s = await session(request, env); if (s.err) return s.err;
+  const b = await readJson(request) || {};
+  const j = await getJob(env, s, b.id); if (!j) return json({ error: "not_found" }, 404);
+  if ((j.kind || "reel") !== "reel" || (j.clips && j.clips.draft)) return json({ error: "busy", detail: "Test-Reels mit anderen Hooks gehen bei Reels aus deinem eigenen Video." }, 409);
+  if (!["ready", "done"].includes(j.status)) return json({ error: "busy", detail: "Das Reel ist noch nicht bereit. Bitte warte kurz." }, 409);
+  const hooks = (Array.isArray(b.hooks) ? b.hooks : []).map(h => String(h || "").replace(/\s+/g, " ").trim().slice(0, 120)).filter(Boolean).slice(0, 5);
+  if (!hooks.length) return json({ error: "server", detail: "Bitte mindestens einen weiteren Hook eintragen." }, 400);
+  const srcId = j.source_id && validId(j.source_id) && !(await env.REELS_BUCKET.head(keyOf(j.id, "input"))) ? j.source_id : j.id;
+  if (j.input_deleted || !(await env.REELS_BUCKET.head(keyOf(srcId, "input")))) return json({ error: "input_deleted", detail: "Das Original-Video ist nicht mehr gespeichert. Lade es bitte neu hoch." }, 410);
+  // Preis pro Variante: in Supabase unter action_costs „reel_variante“ (ohne Eintrag kostenlos)
+  const cost = await db(env, "action_costs?action=eq.reel_variante&select=credits"); const per = cost && cost[0] ? Number(cost[0].credits) || 0 : 0;
+  if (per > 0) { const sp = await db(env, "rpc/spend_credits", { method: "POST", body: { p_user: s.payer || s.user.id, p_amount: per * hooks.length, p_action: "reel_variante", p_note: hooks.length + " Test-Reels" } }); const r0 = Array.isArray(sp) ? sp[0] : sp; if (!r0 || r0.ok === false) return json({ error: "credits", need: per * hooks.length, have: creditStatus(s.acc).total }, 402); }
+  const pre = "jobs/" + j.id + "/", out = [];
+  let files = []; try { const li = await env.REELS_BUCKET.list({ prefix: pre, limit: 1000 }); files = (li && li.objects) || []; } catch (e) {}
+  files = files.filter(o => { const n = o.key.slice(pre.length); return n && !/^input\d*$/.test(n) && !["final.mp4", "final.jpg", "check.jpg", "source.mp4"].includes(n) && o.size < 60 * 1024 * 1024; });
+  for (let i = 0; i < hooks.length; i++) {
+    const rows = await db(env, "reel_jobs", { method: "POST", prefer: "return=representation", body: { user_id: s.user.id, title: String((j.title || "Reel").replace(/ · Test \d+$/, "") + " · Test " + (i + 2)).slice(0, 120), status: "uploading", kind: "reel", source_id: srcId, input_bytes: 0 } });
+    const nj = rows && rows[0]; if (!nj) break;
+    for (const o of files) { try { const g = await env.REELS_BUCKET.get(o.key); if (g) await env.REELS_BUCKET.put("jobs/" + nj.id + "/" + o.key.slice(pre.length), await g.arrayBuffer(), { httpMetadata: g.httpMetadata }); } catch (e) { console.log("Variante Datei", o.key, e && e.message); } }
+    const rw = x => JSON.parse(JSON.stringify(x == null ? null : x).split(pre).join("jobs/" + nj.id + "/"));
+    const style = rw(j.style || {}) || {}; if (style.agent) style.agent = Object.assign({}, style.agent, { applied: true, linked: true });
+    await patchJob(env, nj.id, { status: "ready", duration: j.duration, has_audio: j.has_audio, length: j.length, words: rw(j.words || []), style, hook_titel: hooks[i], bild_ideen: j.bild_ideen || [] });
+    out.push({ id: nj.id, hook: hooks[i] });
+  }
+  if (!out.length) return json({ error: "server", detail: "Die Varianten ließen sich nicht anlegen." }, 500);
+  return json({ ok: true, varianten: out });
 }
 
 async function routeRender(request, env, url) {
